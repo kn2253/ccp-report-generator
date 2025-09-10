@@ -1,0 +1,416 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CCP Report Generator</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.17.0/xlsx.full.min.js"></script>
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f3f4f6;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            padding: 2rem;
+        }
+        .container {
+            background-color: #ffffff;
+            border-radius: 1rem;
+            padding: 2rem;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+            max-width: 900px;
+            width: 100%;
+        }
+        .file-input-container {
+            border: 2px dashed #d1d5db;
+            border-radius: 0.5rem;
+            padding: 2rem;
+            text-align: center;
+            cursor: pointer;
+            transition: border-color 0.2s ease-in-out;
+        }
+        .file-input-container:hover {
+            border-color: #9ca3af;
+        }
+        .output-box {
+            background-color: #f9fafb;
+            border: 1px solid #e5e7eb;
+            border-radius: 0.5rem;
+            padding: 1rem;
+            overflow-x: auto;
+        }
+    </style>
+</head>
+<body class="bg-gray-100 flex items-center justify-center min-h-screen p-4">
+
+    <div class="container space-y-6">
+        <h1 class="text-3xl font-bold text-center text-gray-800">CCP Report Generator</h1>
+        
+
+        <div class="file-input-container" id="file-drop-area">
+            <input type="file" id="csv-file-input" accept=".csv" class="hidden">
+            <label for="csv-file-input" class="text-gray-500">
+                <span class="text-indigo-600 font-semibold">Click to upload</span> or drag and drop your CSV file here.
+            </label>
+        </div>
+        <p id="file-name" class="text-center text-sm text-gray-500 hidden">No file selected</p>
+
+        <div class="flex flex-wrap justify-center space-x-4">
+            <button id="convert-button" class="bg-indigo-600 text-white px-6 py-2 rounded-lg hover:bg-indigo-700 transition-colors duration-200 disabled:opacity-50" disabled>
+                Convert
+            </button>
+            <a id="download-csv-link" class="bg-green-600 text-white px-6 py-2 rounded-lg hover:bg-green-700 transition-colors duration-200 disabled:opacity-50 cursor-not-allowed" download="converted_report.csv">
+                Download CSV
+            </a>
+            <a id="download-xlsx-link" class="bg-blue-600 text-white px-6 py-2 rounded-lg hover:bg-blue-700 transition-colors duration-200 disabled:opacity-50 cursor-not-allowed" download="converted_report.xlsx">
+                Download XLSX
+            </a>
+        </div>
+        
+        <div class="space-y-4">
+            <h2 class="text-xl font-semibold text-gray-800">CCP Report Preview:</h2>
+            <div class="output-box h-96">
+                <p id="output-content" class="text-gray-700 text-sm">Your converted report will appear here.</p>
+            </div>
+            <div id="error-message" class="text-red-600 text-center font-medium hidden"></div>
+        </div>
+    </div>
+
+    <script>
+        const fileInput = document.getElementById('csv-file-input');
+        const fileDropArea = document.getElementById('file-drop-area');
+        const fileNameElement = document.getElementById('file-name');
+        const convertButton = document.getElementById('convert-button');
+        const outputContent = document.getElementById('output-content');
+        const downloadCsvLink = document.getElementById('download-csv-link');
+        const downloadXlsxLink = document.getElementById('download-xlsx-link');
+        const errorMessage = document.getElementById('error-message');
+
+        let uploadedFile = null;
+
+        // Function to handle errors
+        function showError(message) {
+            errorMessage.textContent = message;
+            errorMessage.classList.remove('hidden');
+            outputContent.textContent = '';
+            convertButton.disabled = true;
+            downloadCsvLink.classList.add('disabled:opacity-50', 'cursor-not-allowed');
+            downloadXlsxLink.classList.add('disabled:opacity-50', 'cursor-not-allowed');
+        }
+
+        // Function to update the UI when a file is selected
+        function handleFileSelection(file) {
+            if (file && file.type === 'text/csv') {
+                uploadedFile = file;
+                fileNameElement.textContent = `Selected file: ${file.name}`;
+                fileNameElement.classList.remove('hidden');
+                convertButton.disabled = false;
+                downloadCsvLink.classList.add('disabled:opacity-50', 'cursor-not-allowed');
+                downloadXlsxLink.classList.add('disabled:opacity-50', 'cursor-not-allowed');
+                errorMessage.classList.add('hidden');
+                outputContent.innerHTML = '<p class="text-gray-700 text-sm">Click "Convert" to process the file.</p>';
+            } else {
+                showError('Please upload a valid CSV file.');
+            }
+        }
+
+        // Handle file input change
+        fileInput.addEventListener('change', (event) => {
+            handleFileSelection(event.target.files[0]);
+        });
+
+        // Handle drag and drop events
+        fileDropArea.addEventListener('dragover', (event) => {
+            event.preventDefault();
+            fileDropArea.classList.add('border-indigo-500');
+        });
+
+        fileDropArea.addEventListener('dragleave', () => {
+            fileDropArea.classList.remove('border-indigo-500');
+        });
+
+        fileDropArea.addEventListener('drop', (event) => {
+            event.preventDefault();
+            fileDropArea.classList.remove('border-indigo-500');
+            handleFileSelection(event.dataTransfer.files[0]);
+        });
+
+        convertButton.addEventListener('click', () => {
+            if (!uploadedFile) {
+                showError('Please select a CSV file first.');
+                return;
+            }
+
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                const csvText = e.target.result;
+                try {
+                    const { html, csv, dataForXlsx } = processCsv(csvText);
+                    outputContent.innerHTML = html;
+
+                    const now = new Date();
+                    const year = now.getFullYear();
+                    const month = (now.getMonth() + 1).toString().padStart(2, '0');
+                    const day = now.getDate().toString().padStart(2, '0');
+                    const dateString = `${year}-${month}-${day}`;
+                    const downloadFileName = `CCP Report (${dateString})`;
+
+                    // Setup CSV download
+                    const csvBlob = new Blob([csv], { type: 'text/csv' });
+                    downloadCsvLink.href = URL.createObjectURL(csvBlob);
+                    downloadCsvLink.download = `${downloadFileName}.csv`;
+                    downloadCsvLink.classList.remove('disabled:opacity-50', 'cursor-not-allowed');
+
+                    // Setup XLSX download
+                    const wb = XLSX.utils.book_new();
+                    const wsData = [outputHeaders].concat(dataForXlsx.map(Object.values));
+                    const ws = XLSX.utils.aoa_to_sheet(wsData);
+                    
+                    // Apply specific column widths
+                    const wscols = [
+                        {wch: 10}, // BM Outlet #
+                        {wch: 15}, // Account Number
+                        {wch: 30}, // Account Name
+                        {wch: 25}, // Account Address
+                        {wch: 15}, // Account City
+                        {wch: 15}, // Account State
+                        {wch: 15}, // Account Zip
+                        {wch: 15}, // Phone Number
+                        {wch: 25}, // E-Mail Address
+                        {wch: 15}, // Transaction Date
+                        {wch: 15}, // Invoice Number
+                        {wch: 10}, // Transaction Line number
+                        {wch: 15}, // UPC Code
+                        {wch: 15}, // BM SKU
+                        {wch: 45}, // Product Description
+                        {wch: 10}, // Quantity
+                        {wch: 15}, // Unit Of Measure
+                        {wch: 10}, // Unit Price
+                        {wch: 10}, // Ext Price
+                        {wch: 10}, // Job
+                        {wch: 10}, // Job Name
+                        {wch: 15}, // Job Address
+                        {wch: 10}, // Job City
+                        {wch: 10}, // Job State
+                        {wch: 10}, // Job Zip
+                        {wch: 15}, // Sales Rep Terr #
+                        {wch: 20}, // Sales Rep Terr Name
+                    ];
+                    ws['!cols'] = wscols;
+
+                    // Apply header styling
+                    const headerStyle = { font: { bold: true }, fill: { fgColor: { rgb: "E5E7EB" } } };
+                    for(let i = 0; i < outputHeaders.length; i++) {
+                        const cellRef = XLSX.utils.encode_cell({c: i, r: 0});
+                        if (!ws[cellRef]) ws[cellRef] = {};
+                        ws[cellRef].s = headerStyle;
+                    }
+
+                    // Apply alignment to data cells
+                    const numericAlignment = { horizontal: 'center' };
+                    const textAlignment = { horizontal: 'left' };
+                    for (let R = 1; R < wsData.length; R++) {
+                        for (let C = 0; C < outputHeaders.length; C++) {
+                            const cellRef = XLSX.utils.encode_cell({ c: C, r: R });
+                            if (ws[cellRef]) {
+                                const header = outputHeaders[C];
+                                if (!ws[cellRef].s) ws[cellRef].s = {};
+                                ws[cellRef].s.alignment = numericColumns.includes(header) ? numericAlignment : textAlignment;
+                            }
+                        }
+                    }
+
+                    XLSX.utils.book_append_sheet(wb, ws, "Sheet1");
+                    const wbout = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+                    const xlsxBlob = new Blob([wbout], { type: 'application/octet-stream' });
+                    downloadXlsxLink.href = URL.createObjectURL(xlsxBlob);
+                    downloadXlsxLink.download = `${downloadFileName}.xlsx`;
+                    downloadXlsxLink.classList.remove('disabled:opacity-50', 'cursor-not-allowed');
+                    
+                    // Show a custom alert message in a modal-like box
+                    const alertBox = document.createElement('div');
+                    alertBox.className = 'fixed inset-0 flex items-center justify-center bg-gray-900 bg-opacity-50 p-4';
+                    alertBox.innerHTML = `
+                        <div class="bg-white rounded-lg shadow-xl p-6 text-center max-w-sm w-full">
+                            <h3 class="text-xl font-bold text-green-600 mb-4">Success!</h3>
+                            <p class="text-gray-700 mb-6">Conversion successful! You can now download the report.</p>
+                            <button id="alert-close-button" class="bg-indigo-600 text-white px-4 py-2 rounded-lg hover:bg-indigo-700 transition-colors">Close</button>
+                        </div>
+                    `;
+                    document.body.appendChild(alertBox);
+
+                    document.getElementById('alert-close-button').addEventListener('click', () => {
+                        document.body.removeChild(alertBox);
+                    });
+
+                } catch (error) {
+                    showError('Error converting file. Please check the file format.');
+                    console.error('Conversion error:', error);
+                }
+            };
+            reader.readAsText(uploadedFile);
+        });
+
+        const outputHeaders = [
+                'BM Outlet #', 'Account Number', 'Account Name', 'Account Address', 'Account City', 'Account State',
+                'Account Zip', 'Phone Number', 'E-Mail Address', 'Transaction Date', 'Invoice Number',
+                'Transaction Line number', 'UPC Code', 'BM SKU', 'Product Description', 'Quantity',
+                'Unit Of Measure', 'Unit Price', 'Ext Price', 'Job', 'Job Name', 'Job Address',
+                'Job City', 'Job State', 'Job Zip', 'Sales Rep Terr #', 'Sales Rep Terr Name'
+            ];
+
+        const numericColumns = [
+                'BM Outlet #', 'Account Number', 'Transaction Line number', 'UPC Code', 'BM SKU',
+                'Quantity', 'Unit Price', 'Ext Price', 'Sales Rep Terr #'
+            ];
+
+
+        function processCsv(csvString) {
+            const lines = csvString.trim().split(/\r?\n/);
+            const headers = lines[0].split(',');
+            const dataLines = lines.slice(1);
+
+            
+            // To be used for JSON to Sheet conversion by SheetJS
+            const dataForXlsx = [];
+
+            const htmlRows = [];
+            const csvRows = [outputHeaders.join(',')];
+
+            let tableHtml = '<table class="min-w-full table-auto border-collapse"><thead><tr class="bg-gray-200">';
+            outputHeaders.forEach(header => {
+                const isNumeric = numericColumns.includes(header);
+                const alignmentClass = isNumeric ? 'text-center' : 'text-left';
+                tableHtml += `<th class="p-2 border ${alignmentClass} font-bold">${header}</th>`;
+            });
+            tableHtml += '</tr></thead><tbody>';
+
+            dataLines.forEach(line => {
+                const values = parseCsvLine(line, headers);
+                const newCsvRow = [];
+                const newXlsxRow = {};
+                let htmlRow = '<tr>';
+
+                outputHeaders.forEach(header => {
+                    const isNumeric = numericColumns.includes(header);
+                    const alignmentClass = isNumeric ? 'text-center' : 'text-left';
+                    let value = '';
+
+                    switch (header) {
+                        case 'BM Outlet #':
+                        case 'Account Number':
+                            value = '10005808';
+                            break;
+                        case 'Account Name':
+                            value = values['CustName'] || '';
+                            break;
+                        case 'Account Address':
+                            value = values['SoldAddr1'] || '';
+                            break;
+                        case 'Account City':
+                            value = values['SoldCity'] || '';
+                            break;
+                        case 'Account State':
+                            value = values['SoldState'] || '';
+                            break;
+                        case 'Account Zip':
+                            value = values['SoldZip'] || '';
+                            break;
+                        case 'Phone Number':
+                            value = values['Tele1'] || '';
+                            break;
+                        case 'E-Mail Address':
+                            value = values['Email'] || '';
+                            break;
+                        case 'Transaction Date':
+                            value = formatDate(values['OrderDate']) || '';
+                            break;
+                        case 'Invoice Number':
+                            value = values['Invoice_Num'] || '';
+                            break;
+                        case 'Transaction Line number':
+                            value = values['LineNum'] || '';
+                            break;
+                        case 'UPC Code':
+                        case 'BM SKU':
+                            value = removeLeadingZeros(values['InventoryNum']) || '';
+                            break;
+                        case 'Product Description':
+                            value = `${values['StyleItem'] || ''} ${values['ColorDesc'] || ''}`.trim();
+                            break;
+                        case 'Quantity':
+                            value = values['Qty'] || '';
+                            break;
+                        case 'Unit Of Measure':
+                            value = values['UOM'] || '';
+                            break;
+                        case 'Unit Price':
+                            value = values['UnitPrice'] || '';
+                            break;
+                        case 'Ext Price':
+                            value = values['LineTotal'] || '';
+                            break;
+                        case 'Job':
+                        case 'Job Name':
+                        case 'Job Address':
+                        case 'Job City':
+                        case 'Job State':
+                        case 'Job Zip':
+                        case 'Sales Rep Terr #':
+                        case 'Sales Rep Terr Name':
+                            value = '';
+                            break;
+                    }
+                    
+                    let csvValue = value;
+                    if (typeof csvValue === 'string' && csvValue.includes(',')) {
+                        csvValue = `"${csvValue.replace(/"/g, '""')}"`;
+                    }
+                    newCsvRow.push(csvValue);
+                    newXlsxRow[header] = value;
+                    htmlRow += `<td class="p-2 border text-sm ${alignmentClass}">${value}</td>`;
+                });
+
+                htmlRow += '</tr>';
+                htmlRows.push(htmlRow);
+                csvRows.push(newCsvRow.join(','));
+                dataForXlsx.push(newXlsxRow);
+            });
+
+            tableHtml += htmlRows.join('');
+            tableHtml += '</tbody></table>';
+
+            return { html: tableHtml, csv: csvRows.join('\n'), dataForXlsx };
+        }
+
+        // Helper function to parse a CSV line, handling quoted values
+        function parseCsvLine(line, headers) {
+            const values = {};
+            const regex = /(?:"([^"]*(?:""[^"]*)*)"|([^,]*))(?:,|$)/g;
+            let match;
+            let i = 0;
+            while ((match = regex.exec(line)) !== null && i < headers.length) {
+                const value = match[1] !== undefined ? match[1].replace(/""/g, '"') : match[2] || '';
+                values[headers[i]] = value;
+                i++;
+            }
+            return values;
+        }
+
+        // Helper function to format the date
+        function formatDate(dateString) {
+            if (!dateString) return '';
+            return `${dateString.substring(0, 4)}-${dateString.substring(4, 6)}-${dateString.substring(6, 8)}`;
+        }
+
+        // Helper function to remove leading zeros from a string
+        function removeLeadingZeros(str) {
+            if (!str) return '';
+            return str.replace(/^0+/, '');
+        }
+    </script>
+</body>
+</html>
